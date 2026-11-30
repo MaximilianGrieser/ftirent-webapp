@@ -43,7 +43,7 @@ Die CI (`.github/workflows/ci.yml`) führt zusätzlich den ganzen Stack mit `doc
 
 ## Deployment
 Wie bei kies-tankstelle: Push auf `main` → Workflow *CI* → bei Erfolg Workflow *Deploy*:
-Images `ftirent-web`, `ftirent-api`, `ftirent-db` nach ghcr.io, `deploy/docker-compose.prod.yml` per SCP nach `/opt/ftirent` auf den VPS, dort `docker compose up -d`.
+Images `ftirent-web`, `ftirent-api`, `ftirent-db` nach ghcr.io, `deploy/docker-compose.prod.yml` per SCP nach `/home/deploy/ftirent` auf den VPS (wie beim Tradebot), dort `docker compose up -d`. Auf dem VPS ist nichts von Hand einzurichten.
 
 Der Container `web` hängt zusätzlich im Docker-Netz von kies-tankstelle (`kies-tankstelle_default`, Alias `fti-rent-web`).
 Der Caddy von kies-tankstelle leitet `fti-rent.kies-tankstelle.de` dorthin weiter und holt das HTTPS-Zertifikat.
@@ -59,13 +59,11 @@ Dozzle (`docker.kies-tankstelle.de`) zeigt die Logs der Container `ftirent-web-1
 
 `GITHUB_TOKEN` stellt GitHub selbst bereit (Images pushen, ghcr-Login auf dem VPS). Die ghcr-Pakete können privat bleiben.
 
-### Einmalig auf dem VPS (als root)
-```sh
-mkdir -p /opt/ftirent && chown deploy:deploy /opt/ftirent
-```
-Das MySQL-Root-Passwort erzeugt der erste Deploy selbst (`/opt/ftirent/.env`, danach unverändert). Voraussetzung: kies-tankstelle läuft (Netz `kies-tankstelle_default`) und der Caddy-Eintrag für `fti-rent.kies-tankstelle.de` ist ausgerollt.
+### Auf dem VPS
+Nichts von Hand: Der Ordner `/home/deploy/ftirent` entsteht beim ersten Kopieren, das MySQL-Root-Passwort erzeugt der erste Deploy selbst (`.env` dort, danach unverändert). Voraussetzung: kies-tankstelle läuft (Netz `kies-tankstelle_default`) und der Caddy-Eintrag für `fti-rent.kies-tankstelle.de` ist ausgerollt.
+
+Status und Logs ohne SSH: Logs in Dozzle (`docker.kies-tankstelle.de`) oder GitHub → Actions → *Diagnose* → *Run workflow* (Container-Status, Netzwerke, Caddy- und App-Logs).
 
 ### Hinweise
-- Die Skripte in `db/init` laufen nur beim allerersten Start mit leerem Volume. Spätere Schemaänderungen müssen auf dem VPS per SQL nachgezogen werden (`docker compose -f docker-compose.prod.yml exec db mysql -uroot -p ftirent`).
-- Die Benutzer haben Benutzername = Passwort (aus `02_users.sql`). Da die Seite öffentlich erreichbar ist, sollten die Passwörter auf dem VPS geändert werden, z. B. `ALTER USER 'fti_max'@'%' IDENTIFIED BY '…';`.
-- Backup der Datenbank: `docker compose -f docker-compose.prod.yml exec db sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --triggers ftirent' > ftirent.sql`
+- Die Skripte in `db/init` laufen nur beim allerersten Start mit leerem Volume. Spätere Schemaänderungen brauchen ein SQL-Skript, das ein Workflow auf dem VPS ausführt (gibt es noch nicht).
+- Die Benutzer haben Benutzername = Passwort (aus `02_users.sql`). Da die Seite öffentlich erreichbar ist, sollten die Passwörter geändert werden (`ALTER USER 'fti_max'@'%' IDENTIFIED BY '…';`), ebenfalls über einen Workflow, da es keinen SSH-Zugang gibt.

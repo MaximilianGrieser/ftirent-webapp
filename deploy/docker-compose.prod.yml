@@ -1,4 +1,4 @@
-# Auf dem VPS unter /opt/ftirent. Geheimnisse kommen aus /opt/ftirent/.env (legt der Deploy-Workflow beim ersten Mal an).
+# Auf dem VPS unter /home/deploy/ftirent (wie tradebot). Die .env dort legt der Deploy-Workflow beim ersten Mal an.
 # Erreichbar ueber den Caddy-Proxy von kies-tankstelle: https://fti-rent.kies-tankstelle.de
 # Dafuer haengt "web" zusaetzlich im Docker-Netz von kies-tankstelle (Alias fti-rent-web).
 # Dozzle und Grafana (cAdvisor) von kies-tankstelle sehen die Container automatisch (ftirent-web-1, ftirent-api-1, ftirent-db-1).
