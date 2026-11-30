@@ -3,15 +3,18 @@ import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
 import { entities, entityByName } from './entities.js';
 import { validate, ValidationError } from './validate.js';
+import { withVersion } from './version.js';
+import * as presence from './presence.js';
 import * as sessions from './sessions.js';
 
 const COOKIE = 'ftirent_session';
 
 class HttpError extends Error {
-  constructor(status, message, errors) {
+  constructor(status, message, errors, extra) {
     super(message);
     this.status = status;
     this.errors = errors;
+    this.extra = extra;
   }
 }
 
@@ -137,7 +140,44 @@ export function createApp() {
   async function findOne(db, e, id) {
     const [rows] = await db.query(`SELECT ${columns(e)} FROM ${q(e.name)} t WHERE t.id = ?`, [id]);
     if (!rows.length) throw new HttpError(404, 'Datensatz nicht gefunden.');
-    return rows[0];
+    return withVersion(e, rows[0]);
+  }
+
+  /**
+   * Fuehrt eine Aenderung an genau einem Datensatz aus, nachdem er gesperrt (SELECT ... FOR UPDATE)
+   * und seine Version geprueft wurde. Hat jemand den Datensatz seit dem Oeffnen geaendert
+   * (anderer Benutzer, anderer Tab oder dieselbe Person), gibt es HTTP 409 statt zu ueberschreiben.
+   * @param {string|undefined} expected Version, die der Client beim Oeffnen bekommen hat
+   * @param {(conn: import('mysql2/promise').PoolConnection, row: Record<string, any>) => Promise<void>} change
+   * @param {string} art Art der Aenderung fuer "zuletzt geaendert von"
+   */
+  async function changeLocked(req, e, id, expected, change, art) {
+    const pool = req.session.pool;
+    if (typeof expected !== 'string' || !expected)
+      throw new HttpError(428, 'Die Version des Datensatzes fehlt. Bitte die Seite neu laden.');
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(`SELECT ${columns(e)} FROM ${q(e.name)} t WHERE t.id = ? FOR UPDATE`, [id]);
+      if (!rows.length) throw new HttpError(404, 'Datensatz nicht gefunden.');
+      const current = withVersion(e, rows[0]);
+      if (current._version !== expected)
+        throw new HttpError(
+          409,
+          'Der Datensatz wurde inzwischen geändert (von einem anderen Benutzer oder in einem anderen Fenster). ' +
+            'Deine Änderungen wurden nicht gespeichert. Bitte neu laden und erneut bearbeiten.',
+          undefined,
+          { conflict: true, current, lastChange: presence.lastChange(e.name, id) },
+        );
+      await change(conn, current);
+      await conn.commit();
+      presence.recordChange(e.name, id, req.session.user, art);
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
   }
 
   // Liste; ?deleted=1 zeigt nur geloeschte, ?deleted=all alle
@@ -148,7 +188,7 @@ export function createApp() {
       const [rows] = await req.session.pool.query(
         `SELECT ${columns(e)} FROM ${q(e.name)} t ${where} ORDER BY ${e.orderBy}, t.id LIMIT 10000`,
       );
-      res.json(rows);
+      res.json(rows.map((r) => withVersion(e, r)));
     } catch (err) {
       next(err);
     }
@@ -169,7 +209,33 @@ export function createApp() {
 
   app.get('/api/e/:entity/:id', async (req, res, next) => {
     try {
-      res.json(await findOne(req.session.pool, entityParam(req), idParam(req)));
+      const e = entityParam(req);
+      const id = idParam(req);
+      res.json({ ...(await findOne(req.session.pool, e, id)), _lastChange: presence.lastChange(e.name, id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // "Wer bearbeitet gerade?": Das Formular meldet sich alle 15 s (Heartbeat), Eintraege verfallen nach 45 s
+  const clientIdOf = (v) => (typeof v === 'string' && /^[\w-]{8,64}$/.test(v) ? v : null);
+  app.post('/api/e/:entity/:id/editing', (req, res, next) => {
+    try {
+      const e = entityParam(req);
+      const id = idParam(req);
+      const clientId = clientIdOf(req.body?.clientId);
+      if (!clientId) throw new HttpError(400, 'clientId fehlt.');
+      res.json({ others: presence.heartbeat(e.name, id, clientId, req.session.user), lastChange: presence.lastChange(e.name, id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.delete('/api/e/:entity/:id/editing', (req, res, next) => {
+    try {
+      const e = entityParam(req);
+      const clientId = clientIdOf(req.query.clientId);
+      if (clientId) presence.leave(e.name, idParam(req), clientId);
+      res.status(204).end();
     } catch (err) {
       next(err);
     }
@@ -213,6 +279,7 @@ export function createApp() {
         `INSERT INTO ${q(e.name)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
         cols.map((c) => values[c]),
       );
+      presence.recordChange(e.name, result.insertId, req.session.user, 'angelegt');
       res.status(201).json(await findOne(db, e, result.insertId));
     } catch (err) {
       next(err);
@@ -224,27 +291,32 @@ export function createApp() {
       const e = entityParam(req);
       const id = idParam(req);
       const db = req.session.pool;
-      const before = await findOne(db, e, id);
       const values = validate(e, req.body);
-      await checkRules(db, e, values, before);
-      const cols = Object.keys(values);
-      await db.query(`UPDATE ${q(e.name)} SET ${cols.map((c) => q(c) + ' = ?').join(', ')} WHERE id = ?`, [
-        ...cols.map((c) => values[c]),
-        id,
-      ]);
+      await changeLocked(req, e, id, req.body?._version, async (conn, before) => {
+        await checkRules(conn, e, values, before);
+        const cols = Object.keys(values);
+        await conn.query(`UPDATE ${q(e.name)} SET ${cols.map((c) => q(c) + ' = ?').join(', ')} WHERE id = ?`, [
+          ...cols.map((c) => values[c]),
+          id,
+        ]);
+      }, 'geändert');
       res.json(await findOne(db, e, id));
     } catch (err) {
       next(err);
     }
   });
 
-  // Loeschen = als geloescht markieren (Spalte deleted), wie im Schema vorgesehen
+  // Loeschen = als geloescht markieren (Spalte deleted), wie im Schema vorgesehen.
+  // Die Version kommt als ?version=… (aus der Liste), damit nichts geloescht wird, was sich inzwischen geaendert hat.
   app.delete('/api/e/:entity/:id', async (req, res, next) => {
     try {
       const e = entityParam(req);
       const id = idParam(req);
-      await findOne(req.session.pool, e, id);
-      await req.session.pool.query(`UPDATE ${q(e.name)} SET deleted = 1 WHERE id = ?`, [id]);
+      await changeLocked(
+        req, e, id, req.query.version,
+        (conn) => conn.query(`UPDATE ${q(e.name)} SET deleted = 1 WHERE id = ?`, [id]),
+        'gelöscht',
+      );
       res.status(204).end();
     } catch (err) {
       next(err);
@@ -256,10 +328,11 @@ export function createApp() {
       const e = entityParam(req);
       const id = idParam(req);
       const db = req.session.pool;
-      const row = await findOne(db, e, id);
-      // Wiederherstellen darf keine Ueberschneidung mit anderen Vermietungen erzeugen
-      if (e.name === 'vermietung') await checkRules(db, e, row, row);
-      await db.query(`UPDATE ${q(e.name)} SET deleted = 0 WHERE id = ?`, [id]);
+      await changeLocked(req, e, id, req.body?._version, async (conn, row) => {
+        // Wiederherstellen darf keine Ueberschneidung mit anderen Vermietungen erzeugen
+        if (e.name === 'vermietung') await checkRules(conn, e, row, row);
+        await conn.query(`UPDATE ${q(e.name)} SET deleted = 0 WHERE id = ?`, [id]);
+      }, 'wiederhergestellt');
       res.json(await findOne(db, e, id));
     } catch (err) {
       next(err);
@@ -272,7 +345,8 @@ export function createApp() {
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err instanceof ValidationError) return res.status(422).json({ message: err.message, errors: err.errors });
-    if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, errors: err.errors });
+    if (err instanceof HttpError)
+      return res.status(err.status).json({ message: err.message, errors: err.errors, ...err.extra });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ message: 'Ungueltiges JSON.' });
     switch (err?.code) {
       case 'ER_DUP_ENTRY':

@@ -15,6 +15,12 @@ Alles läuft in Docker-Containern; online unter **https://fti-rent.kies-tankstel
 - **Vermietungen, Kunden, Fahrzeuge, Marken, Modelle, Kategorien, Getriebe, Geschlechter:** Liste mit Suche und Sortierung, anlegen, bearbeiten, löschen und wiederherstellen.
 - **Löschen** setzt die Spalte `deleted = 1` (wie im Schema vorgesehen), unter *Gelöscht* lässt sich ein Datensatz wiederherstellen.
 - **Regeln für Vermietungen:** *bis* nach *von*, keine Überschneidung mit einer anderen Vermietung desselben Fahrzeugs, keine neue Vermietung für Fahrzeuge in der Werkstatt. Preis = angefangene Tage × Tagespreis.
+- **Kollisionen beim Bearbeiten** (optimistisches Sperren): Wer einen Datensatz öffnet, bekommt dessen Stand (`_version`, ein Hash über alle Spalten). Beim Speichern, Löschen oder Wiederherstellen prüft die API in einer Transaktion (`SELECT … FOR UPDATE`), ob der Datensatz noch genau so aussieht, sonst HTTP 409 mit dem aktuellen Stand. Keine Schemaänderung nötig.
+  - **Automatisch zusammenführen:** Hat jemand nur Felder geändert, die man selbst nicht angefasst hat, werden die eigenen Änderungen auf den neuen Stand gelegt und gespeichert (Hinweis in der Liste).
+  - **Konfliktansicht:** Haben beide dasselbe Feld geändert, zeigt das Formular je Feld *beim Öffnen / deine Eingabe / jetzt gespeichert* und man wählt pro Feld. Die eigenen Eingaben gehen dabei nicht verloren; Verwerfen nur auf ausdrücklichen Klick.
+  - **Wer, wann:** Die Meldung und der Kopf des Formulars zeigen, wer den Datensatz zuletzt über die Webapp geändert hat und wann.
+  - **Bearbeitet gerade:** Beim Öffnen erscheint ein Hinweis, wenn jemand anderes (oder man selbst in einem anderen Tab) denselben Datensatz offen hat (Heartbeat alle 15 s, verfällt nach 45 s).
+  - „Wer/wann“ und „bearbeitet gerade“ liegen nur im Speicher der API und beginnen nach einem Neustart leer; die Tabelle `protokoll` kennt keine Datensatz-ID.
 - **Protokoll:** Änderungen aus der Tabelle `protokoll` (nur lesend).
 
 Welche Tabellen und Spalten die App kennt, steht an einer Stelle: `backend/src/entities.js`. Listen und Formulare im Frontend werden daraus erzeugt.

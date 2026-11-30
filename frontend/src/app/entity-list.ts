@@ -34,6 +34,9 @@ interface Column {
         </div>
         <span class="muted">{{ filtered().length }} Einträge</span>
       </div>
+      @if (notice()) {
+        <div class="alert info">{{ notice() }}</div>
+      }
       @if (error()) {
         <div class="alert">{{ error() }}</div>
       }
@@ -108,6 +111,8 @@ export class EntityList {
   protected sort = signal<{ key: string; dir: 1 | -1 }>({ key: '', dir: 1 });
   protected confirmId = signal<number | null>(null);
   protected error = signal('');
+  /** Hinweis aus dem Formular, z. B. nach automatischem Zusammenfuehren */
+  protected notice = signal<string>((history.state as { notice?: string } | null)?.notice ?? '');
   protected loading = signal(false);
 
   protected columns = computed<Column[]>(() => {
@@ -233,19 +238,30 @@ export class EntityList {
   async remove(r: Row) {
     this.confirmId.set(null);
     try {
-      await this.api.remove(this.entity(), r.id);
+      await this.api.remove(this.entity(), r.id, r._version);
       this.rows.update((rows) => rows.filter((x) => x.id !== r.id));
     } catch (err) {
-      this.error.set(apiError(err).message);
+      this.handleError(err);
     }
   }
 
   async restore(r: Row) {
     try {
-      await this.api.restore(this.entity(), r.id);
+      await this.api.restore(this.entity(), r.id, r._version);
       this.rows.update((rows) => rows.filter((x) => x.id !== r.id));
     } catch (err) {
-      this.error.set(apiError(err).message);
+      this.handleError(err);
+    }
+  }
+
+  /** Bei einer Kollision ist die Liste veraltet: Meldung zeigen und neu laden */
+  private async handleError(err: unknown) {
+    const e = apiError(err);
+    if (e.conflict) {
+      await this.load(this.entity());
+      this.error.set('Der Datensatz wurde inzwischen geändert. Die Liste wurde neu geladen, bitte erneut versuchen.');
+    } else {
+      this.error.set(e.message);
     }
   }
 }
