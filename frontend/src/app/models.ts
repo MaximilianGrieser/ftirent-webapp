@@ -17,7 +17,8 @@ export interface EntityMeta {
   fields: Field[];
 }
 
-export type Row = Record<string, string | number | null> & { id: number; deleted: number };
+/** _version: Kennung des Stands beim Laden; beim Speichern mitgeschickt, um Kollisionen zu erkennen */
+export type Row = Record<string, string | number | null> & { id: number; deleted: number; _version: string };
 
 export interface Option {
   id: number;

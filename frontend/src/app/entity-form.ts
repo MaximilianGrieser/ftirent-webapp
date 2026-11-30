@@ -16,7 +16,15 @@ import { EntityMeta, Field, Option, Row } from './models';
           <span class="badge badge-beendet">gelöscht</span>
         }
       </div>
-      @if (error()) {
+      @if (conflict()) {
+        <div class="alert conflict">
+          <strong>Speichern nicht möglich: Kollision.</strong>
+          {{ error() }}
+          <div class="form-actions">
+            <button class="btn btn-primary btn-small" type="button" (click)="reload()">Neu laden (eigene Eingaben verwerfen)</button>
+          </div>
+        </div>
+      } @else if (error()) {
         <div class="alert">{{ error() }}</div>
       }
       <form class="card form" [formGroup]="form" (ngSubmit)="save()">
@@ -61,7 +69,7 @@ import { EntityMeta, Field, Option, Row } from './models';
           <p class="hint">{{ priceHint() }}</p>
         }
         <div class="form-actions">
-          <button class="btn btn-primary" type="submit" [disabled]="busy() || !!row()?.deleted">
+          <button class="btn btn-primary" type="submit" [disabled]="busy() || conflict() || !!row()?.deleted">
             {{ busy() ? 'Speichern …' : 'Speichern' }}
           </button>
           <a class="btn btn-ghost" [routerLink]="['/e', m.name]">Abbrechen</a>
@@ -86,6 +94,8 @@ export class EntityForm {
   protected error = signal('');
   protected fieldErrors = signal<Record<string, string>>({});
   protected busy = signal(false);
+  /** Datensatz wurde seit dem Oeffnen geaendert: Speichern gesperrt bis zum Neuladen */
+  protected conflict = signal(false);
   protected priceHint = signal('');
   private prices = new Map<number, number>();
 
@@ -103,8 +113,14 @@ export class EntityForm {
     return (this.options()[f.name] ?? []).filter((o) => !o.deleted || o.id === current);
   }
 
+  protected reload() {
+    const id = this.id();
+    this.load(this.entity(), id ? Number(id) : null);
+  }
+
   private async load(name: string, id: number | null) {
     this.error.set('');
+    this.conflict.set(false);
     this.fieldErrors.set({});
     try {
       const m = await this.api.entity(name);
@@ -166,12 +182,14 @@ export class EntityForm {
     this.fieldErrors.set({});
     try {
       const body = this.form.getRawValue();
-      const id = this.row()?.id;
-      if (id) await this.api.update(m.name, id, body);
+      const row = this.row();
+      // Version vom Oeffnen mitschicken: Die API lehnt ab, wenn der Datensatz inzwischen geaendert wurde
+      if (row) await this.api.update(m.name, row.id, { ...body, _version: row._version });
       else await this.api.create(m.name, body);
       this.router.navigate(['/e', m.name]);
     } catch (err) {
       const e = apiError(err);
+      this.conflict.set(e.conflict);
       this.error.set(e.message);
       this.fieldErrors.set(e.errors);
     } finally {

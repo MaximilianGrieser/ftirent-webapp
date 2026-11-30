@@ -15,6 +15,7 @@ Alles läuft in Docker-Containern; online unter **https://fti-rent.kies-tankstel
 - **Vermietungen, Kunden, Fahrzeuge, Marken, Modelle, Kategorien, Getriebe, Geschlechter:** Liste mit Suche und Sortierung, anlegen, bearbeiten, löschen und wiederherstellen.
 - **Löschen** setzt die Spalte `deleted = 1` (wie im Schema vorgesehen), unter *Gelöscht* lässt sich ein Datensatz wiederherstellen.
 - **Regeln für Vermietungen:** *bis* nach *von*, keine Überschneidung mit einer anderen Vermietung desselben Fahrzeugs, keine neue Vermietung für Fahrzeuge in der Werkstatt. Preis = angefangene Tage × Tagespreis.
+- **Kollisionen beim Bearbeiten** (optimistisches Sperren): Wer einen Datensatz öffnet, bekommt dessen Stand (`_version`, ein Hash über alle Spalten). Beim Speichern, Löschen oder Wiederherstellen prüft die API in einer Transaktion (`SELECT … FOR UPDATE`), ob der Datensatz noch genau so aussieht. Hat ihn inzwischen jemand geändert (anderer Benutzer, anderes Fenster oder man selbst), lehnt sie mit HTTP 409 ab, und die Oberfläche bietet „Neu laden“ an. Dafür ist keine Änderung am Datenbankschema nötig.
 - **Protokoll:** Änderungen aus der Tabelle `protokoll` (nur lesend).
 
 Welche Tabellen und Spalten die App kennt, steht an einer Stelle: `backend/src/entities.js`. Listen und Formulare im Frontend werden daraus erzeugt.

@@ -37,11 +37,11 @@ export class Api {
   update(entity: string, id: number, body: Record<string, unknown>) {
     return firstValueFrom(this.http.put<Row>(`/api/e/${entity}/${id}`, body));
   }
-  remove(entity: string, id: number) {
-    return firstValueFrom(this.http.delete<void>(`/api/e/${entity}/${id}`));
+  remove(entity: string, id: number, version: string) {
+    return firstValueFrom(this.http.delete<void>(`/api/e/${entity}/${id}`, { params: { version } }));
   }
-  restore(entity: string, id: number) {
-    return firstValueFrom(this.http.post<Row>(`/api/e/${entity}/${id}/restore`, {}));
+  restore(entity: string, id: number, version: string) {
+    return firstValueFrom(this.http.post<Row>(`/api/e/${entity}/${id}/restore`, { _version: version }));
   }
   stats() {
     return firstValueFrom(this.http.get<Stats>('/api/stats'));
@@ -52,11 +52,18 @@ export class Api {
 }
 
 /** Fehlermeldung und Feldfehler aus einer API-Antwort */
-export function apiError(err: unknown): { message: string; errors: Record<string, string> } {
+export interface ApiError {
+  message: string;
+  errors: Record<string, string>;
+  /** true: Datensatz wurde seit dem Laden geaendert (HTTP 409 Kollision) */
+  conflict: boolean;
+}
+
+export function apiError(err: unknown): ApiError {
   if (err instanceof HttpErrorResponse) {
-    const body = err.error as { message?: string; errors?: Record<string, string> } | null;
-    if (err.status === 0) return { message: 'Server nicht erreichbar.', errors: {} };
-    return { message: body?.message ?? `Fehler ${err.status}`, errors: body?.errors ?? {} };
+    const body = err.error as { message?: string; errors?: Record<string, string>; conflict?: boolean } | null;
+    if (err.status === 0) return { message: 'Server nicht erreichbar.', errors: {}, conflict: false };
+    return { message: body?.message ?? `Fehler ${err.status}`, errors: body?.errors ?? {}, conflict: !!body?.conflict };
   }
-  return { message: 'Unbekannter Fehler.', errors: {} };
+  return { message: 'Unbekannter Fehler.', errors: {}, conflict: false };
 }
