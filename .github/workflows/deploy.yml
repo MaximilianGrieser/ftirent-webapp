@@ -46,7 +46,7 @@ jobs:
             # Beim ersten Deploy ein zufaelliges Root-Passwort fuer MySQL erzeugen (bleibt danach unveraendert)
             if [ ! -f .env ]; then
               umask 077
-              echo "DB_ROOT_PASSWORD=$(openssl rand -hex 24)" > .env
+              echo "DB_ROOT_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" > .env
               echo ".env angelegt"
             fi
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
