@@ -4,15 +4,17 @@ on:
     workflows: [CI]
     branches: [main]
     types: [completed]
+  # Manuell: Actions -> Deploy -> Run workflow (rollt den gewaehlten Branch-Stand aus, normalerweise main)
+  workflow_dispatch:
 permissions: { contents: read, packages: write }
 jobs:
   deploy:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    env: { TAG: "${{ github.event.workflow_run.head_sha }}" }
+    env: { TAG: "${{ github.event.workflow_run.head_sha || github.sha }}" }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+        with: { ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - name: Images bauen und pushen
