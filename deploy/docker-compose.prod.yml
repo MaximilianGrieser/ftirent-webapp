@@ -1,0 +1,37 @@
+# Auf dem VPS unter /opt/ftirent. Geheimnisse kommen aus /opt/ftirent/.env (legt der Deploy-Workflow beim ersten Mal an).
+# Erreichbar ueber den Caddy-Proxy von kies-tankstelle: https://fti-rent.kies-tankstelle.de
+# Dafuer haengt "web" zusaetzlich im Docker-Netz von kies-tankstelle (Alias fti-rent-web).
+# Dozzle und Grafana (cAdvisor) von kies-tankstelle sehen die Container automatisch (ftirent-web-1, ftirent-api-1, ftirent-db-1).
+name: ftirent
+services:
+  web:
+    image: ghcr.io/maximiliangrieser/ftirent-web:${TAG:-latest}
+    restart: unless-stopped
+    depends_on: [api]
+    networks:
+      default: {}
+      proxy: { aliases: [fti-rent-web] }
+  api:
+    image: ghcr.io/maximiliangrieser/ftirent-api:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_DATABASE: ftirent
+      TRUST_PROXY: 2 # Caddy + nginx
+      COOKIE_SECURE: "true"
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: ghcr.io/maximiliangrieser/ftirent-db:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD fehlt in .env}
+    volumes: ["dbdata:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      interval: 10s
+      retries: 30
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-kies-tankstelle_default}
+volumes: { dbdata: {} }
