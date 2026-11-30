@@ -42,3 +42,17 @@ export interface ProtokollRow {
   zeitpunkt: string;
   sql_user: string;
 }
+
+/** Letzte Aenderung ueber die Webapp (nur im Speicher der API, seit deren letztem Start) */
+export interface LastChange {
+  user: string;
+  at: string;
+  art: string;
+}
+
+/** Jemand anderes (oder dieselbe Person in einem anderen Tab) hat den Datensatz gerade offen */
+export interface Editor {
+  user: string;
+  sameUser: boolean;
+  since: string;
+}

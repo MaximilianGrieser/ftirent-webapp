@@ -189,3 +189,10 @@ tr.clickable { cursor: pointer; }
 .login-card p { margin: 0; }
 .login-card label { display: grid; gap: 4px; font-size: 0.9rem; }
 .alert.conflict { display: grid; gap: 6px; }
+.alert.warn { background: #fff6e0; color: #6b4a00; border-color: #f1d999; display: grid; gap: 4px; }
+.alert.info { background: #e8f4ff; color: #1d4fa3; border-color: #bcd8f7; }
+.conflict-table { background: var(--surface); border: 1px solid #f3c2bf; border-radius: 6px; color: var(--text); }
+.conflict-table td.changed { font-weight: 600; }
+.conflict-table tr.conflict-row { background: #fff4f3; }
+.choice { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; white-space: nowrap; }
+.small { font-size: 0.85rem; }

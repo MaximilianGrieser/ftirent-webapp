@@ -34,6 +34,9 @@ interface Column {
         </div>
         <span class="muted">{{ filtered().length }} Einträge</span>
       </div>
+      @if (notice()) {
+        <div class="alert info">{{ notice() }}</div>
+      }
       @if (error()) {
         <div class="alert">{{ error() }}</div>
       }
@@ -108,6 +111,8 @@ export class EntityList {
   protected sort = signal<{ key: string; dir: 1 | -1 }>({ key: '', dir: 1 });
   protected confirmId = signal<number | null>(null);
   protected error = signal('');
+  /** Hinweis aus dem Formular, z. B. nach automatischem Zusammenfuehren */
+  protected notice = signal<string>((history.state as { notice?: string } | null)?.notice ?? '');
   protected loading = signal(false);
 
   protected columns = computed<Column[]>(() => {
