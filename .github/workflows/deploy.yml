@@ -1,0 +1,90 @@
+name: Deploy
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+permissions: { contents: read, packages: write }
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env: { TAG: "${{ github.event.workflow_run.head_sha }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Images bauen und pushen
+        run: |
+          for pair in web:frontend api:backend db:db; do
+            name=${pair%%:*}; dir=${pair##*:}
+            img=ghcr.io/maximiliangrieser/ftirent-$name
+            docker build -t $img:$TAG -t $img:latest $dir
+            docker push $img:$TAG && docker push $img:latest
+          done
+      - name: Dateien auf VPS kopieren
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "deploy/docker-compose.prod.yml"
+          target: /home/deploy/ftirent
+          strip_components: 1
+      - name: Auf VPS ausrollen
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+            cd /home/deploy/ftirent
+            # Der Caddy von kies-tankstelle erreicht die Webapp ueber dessen Docker-Netz (wie beim Tradebot)
+            docker network inspect kies-tankstelle_default >/dev/null || { echo "Docker-Netz kies-tankstelle_default fehlt (laeuft kies-tankstelle?)"; exit 1; }
+            # Beim ersten Deploy ein zufaelliges Root-Passwort fuer MySQL erzeugen (bleibt danach unveraendert)
+            if [ ! -f .env ]; then
+              umask 077
+              echo "DB_ROOT_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" > .env
+              echo ".env angelegt"
+            fi
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+            export TAG=${{ env.TAG }}
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
+            docker image prune -f
+      - name: Smoke-Test
+        env:
+          SMOKE_USER: ${{ secrets.FTIRENT_SMOKE_USER }}
+          SMOKE_PASSWORD: ${{ secrets.FTIRENT_SMOKE_PASSWORD }}
+        run: |
+          fail=0
+          check() {
+            name=$1; want=$2; shift 2
+            for i in $(seq 1 12); do
+              got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@" || true)
+              [ "$got" = "$want" ] && { echo "OK   $name -> $got"; return 0; }
+              sleep 10
+            done
+            echo "FAIL $name -> $got (erwartet $want)"; fail=1
+          }
+          check "Weboberflaeche"   200 https://fti-rent.kies-tankstelle.de/
+          check "API /api/health"  200 https://fti-rent.kies-tankstelle.de/api/health
+          check "API ohne Login"   401 https://fti-rent.kies-tankstelle.de/api/meta
+          if [ -n "$SMOKE_USER" ] && [ -n "$SMOKE_PASSWORD" ]; then
+            check "Anmeldung" 200 -H 'Content-Type: application/json' \
+              --data "{\"username\":\"$SMOKE_USER\",\"password\":\"$SMOKE_PASSWORD\"}" https://fti-rent.kies-tankstelle.de/api/auth/login
+          fi
+          exit $fail
+      - name: Diagnose bei Fehlschlag
+        if: failure()
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            cd /home/deploy/ftirent
+            docker compose -f docker-compose.prod.yml ps -a
+            docker compose -f docker-compose.prod.yml logs --tail=60

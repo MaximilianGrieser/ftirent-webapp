@@ -1,0 +1,30 @@
+# Lokale Entwicklung/Pruefung mit Docker Desktop:
+#   docker compose up --build      -> http://localhost:8080  (Anmeldung z. B. fti_max / fti_max)
+# Die Datenbank wird beim ersten Start aus db/init angelegt und mit Beispieldaten (db/seed) gefuellt.
+# Komplett neu aufsetzen: docker compose down -v
+name: ftirent
+services:
+  web:
+    build: ./frontend
+    ports: ["${WEB_PORT:-8080}:80"]
+    depends_on: [api]
+  api:
+    build: ./backend
+    environment:
+      DB_HOST: db
+      DB_DATABASE: ftirent
+      TRUST_PROXY: 1
+      COOKIE_SECURE: "false"
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    build: ./db
+    environment: { MYSQL_ROOT_PASSWORD: root }
+    ports: ["127.0.0.1:${DB_PORT:-3308}:3306"] # nur lokal (z. B. MySQL Workbench); 3308, weil kies-tankstelle 3307 nutzt
+    volumes:
+      - dbdata:/var/lib/mysql
+      - ./db/seed/03_demo.sql:/docker-entrypoint-initdb.d/03_demo.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      retries: 30
+volumes: { dbdata: {} }
